@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException
 from backend.config import Settings
 from backend.core.assistant import Assistant
 from backend.core.brain import Brain
+from backend.core.telemetry import SystemMonitor
 from backend.core.providers import ModelError, ModelProvider
 from backend.integrations.provider_factory import create_provider
 from backend.voice.api import VoiceService, router as voice_router
@@ -35,6 +36,15 @@ from backend.integrations.google.secure_store import SecureStore
 from backend.integrations.google.setup import DEFAULT_STORE
 from backend.integrations.google.api import router as google_router
 from backend.integrations.google.privacy import install_log_privacy
+from backend.productivity.store import ProductivityStore
+from backend.productivity.service import ProductivityService
+from backend.productivity.api import router as productivity_router
+from backend.security.store import AccessStore
+from backend.security.transport import RemoteSettings
+from backend.security.middleware import AccessMiddleware
+from backend.security.api import router as access_router
+from backend.security.conversations import ConversationStore
+from backend.security.sync_api import router as sync_router
 from secrets import token_urlsafe
 
 logger = logging.getLogger(__name__)
@@ -71,6 +81,9 @@ class ChatRequest(BaseModel):
     turn_id: UUID | None = None
     context_summary: str = Field(default='', max_length=5000)
     assistant_preferences: AssistantStyle | None = None
+    shared_id: UUID | None = None
+    shared_revision: int | None = Field(default=None, ge=0)
+    shared_request_id: UUID | None = None
 
     @model_validator(mode="after")
     def conversation_order(self):
@@ -85,6 +98,10 @@ class ChatRequest(BaseModel):
             raise ValueError("Conversation request is too large")
         if self.save_history and (self.conversation_id is None or self.turn_id is None):
             raise ValueError("Saving history requires conversation_id and turn_id")
+        if self.shared_id is not None and (self.shared_revision is None or self.shared_request_id is None or len(self.messages) != 1 or self.context_summary or self.save_history):
+            raise ValueError('Shared chat requires a revision/request ID and only the new question, without client history or duplicate archive saving')
+        if self.shared_id is None and (self.shared_revision is not None or self.shared_request_id is not None):
+            raise ValueError('Shared metadata requires a shared conversation ID')
         return self
 
 
@@ -99,12 +116,17 @@ class ErrorResponse(BaseModel):
 
 def create_app(settings: Settings | None = None, provider: ModelProvider | None = None,
                memory: MemoryManager | None = None, tools: ToolRegistry | None = None,
-               google: GoogleIntegrations | None = None) -> FastAPI:
+               google: GoogleIntegrations | None = None, productivity: ProductivityStore | None = None,
+               access: AccessStore | None = None, remote: RemoteSettings | None = None,
+               conversations: ConversationStore | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings.from_env()
     install_log_privacy()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        # Validate optional settings before allocating provider clients or workers.
+        voice_settings = VoiceSettings.from_env()
+        speech_settings = SpeechSettings.from_env()
         manager = memory if memory is not None else MemoryManager(
             Path(os.environ.get("JARVIS_MEMORY_DB", str(Path(__file__).resolve().parents[1] / "data" / "memory.sqlite3"))),
             allowed=os.environ.get("JARVIS_MEMORY_ALLOWED", "1") != "0")
@@ -113,26 +135,36 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
             Path(__file__).resolve().parents[1] / 'data' / 'tool-audit.jsonl')
         application.state.tool_token = token_urlsafe(32)
         application.state.google = google if google is not None else GoogleIntegrations(SecureStore(DEFAULT_STORE))
+        application.state.productivity = ProductivityService(productivity if productivity is not None else ProductivityStore(
+            Path(__file__).resolve().parents[1] / 'data' / 'productivity.sqlite3',
+            allowed=os.environ.get('JARVIS_PRODUCTIVITY_ALLOWED', '1') != '0'), application.state.google, manager)
+        application.state.tools.productivity_handler = application.state.productivity.overview
         application.state.automation = AutomationEngine(application.state.tools,
             application.state.tools.audit_path.with_name('workflow-history.jsonl'))
         brain = Brain(settings, provider if provider is not None else create_provider(settings), manager)
         application.state.assistant = Assistant(brain)
         application.state.generation_lock = asyncio.Lock()
-        application.state.voice = VoiceService(VoiceSettings.from_env())
-        application.state.speech = SpeechService(SpeechSettings.from_env())
+        application.state.voice = VoiceService(voice_settings)
+        application.state.speech = SpeechService(speech_settings)
         try:
             yield
         finally:
-            await application.state.google.close()
             await application.state.automation.close()
             application.state.tools.close()
+            if application.state.tools.tasks:
+                _, pending = await asyncio.wait(list(application.state.tools.tasks), timeout=2)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+            await application.state.google.close()
             application.state.voice.close()
             application.state.speech.close()
             await brain.provider.close()
 
     application = FastAPI(
         title="JARVIS Local API",
-        version="0.9.0",
+        version="0.11.0",
         description="Local chat, optional voice/memory, and opt-in permission-controlled computer tools.",
         docs_url=None,
         redoc_url=None,
@@ -140,17 +172,25 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         responses={500: {"model": ErrorResponse, "description": "Unexpected server error"}},
     )
     application.state.settings = settings
+    application.state.login_lock = asyncio.Lock()
+    application.state.monitor = SystemMonitor()
+    application.state.access = access if access is not None else AccessStore()
+    application.state.conversations = conversations if conversations is not None else ConversationStore(Path(__file__).resolve().parents[1] / 'data' / 'conversations.sqlite3')
+    application.state.remote = remote if remote is not None else RemoteSettings(os.environ.get('JARVIS_REMOTE_ORIGIN', ''))
     application.include_router(voice_router)
     application.include_router(speech_router)
     application.include_router(memory_router)
     application.include_router(tools_router)
     application.include_router(automation_router)
     application.include_router(google_router)
+    application.include_router(productivity_router)
+    application.include_router(access_router)
+    application.include_router(sync_router)
 
     @application.middleware('http')
     async def tool_response_privacy(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(('/tools', '/automation', '/integrations/google')):
+        if request.url.path.startswith(('/tools', '/automation', '/integrations/google', '/productivity')):
             response.headers['Cache-Control'] = 'no-store'
             response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
@@ -200,12 +240,18 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     async def health(request: Request):
         return await request.app.state.assistant.health()
 
+    @application.get('/system/status', tags=['System'], summary='Read cached host resource telemetry')
+    async def system_status(request: Request):
+        return request.app.state.monitor.snapshot()
+
     @application.post("/chat", tags=["Conversation"], summary="Stream a local AI reply",
                       responses={200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}},
                                  422: {"model": ErrorResponse}, 503: {"model": ErrorResponse},
                                  429: {"model": ErrorResponse}})
     async def chat(body: ChatRequest, request: Request):
         assistant = request.app.state.assistant
+        if body.shared_id:
+            application.state.conversations.context(str(body.shared_id), body.shared_revision, str(body.shared_request_id), body.messages[-1].content)
         readiness = await assistant.brain.provider.status()
         if not readiness.ready:
             raise ModelError(readiness.code, readiness.message)
@@ -226,14 +272,21 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
                 except TimeoutError:
                     raise ModelError("model_busy", "JARVIS is answering another request. Please try again.", 429)
                 async with asyncio.timeout(settings.generation_timeout):
-                    async with aclosing(assistant.brain.stream([item.model_dump() for item in body.messages],
+                    messages = application.state.conversations.context(str(body.shared_id), body.shared_revision, str(body.shared_request_id), body.messages[-1].content) if body.shared_id else [item.model_dump() for item in body.messages]
+                    async with aclosing(assistant.brain.stream(messages,
                         summary=body.context_summary,
                         preferences=body.assistant_preferences.model_dump() if body.assistant_preferences else None,
                         conversation_id=str(body.conversation_id) if body.conversation_id else None)) as stream:
                         async for content in stream:
-                            if body.save_history:
+                            if body.save_history or body.shared_id:
                                 answer.append(content)
                             yield encode({"type": "delta", "content": content})
+                if body.shared_id:
+                    identity = application.state.access.identity(request.cookies.get('jarvis_session', ''), request.cookies.get('jarvis_device', ''))
+                    if not identity or identity['status'] != 'approved':
+                        raise ToolError('Device authorization expired; this turn was not saved.', 401)
+                    sync_status = application.state.conversations.append(str(body.shared_id), body.shared_revision, str(body.shared_request_id), body.messages[-1].content, ''.join(answer))
+                    yield encode({'type': 'shared', 'status': sync_status})
                 if body.save_history:
                     try:
                         memory_status = application.state.memory.save_turn(str(body.conversation_id), str(body.turn_id), body.messages[-1].content, "".join(answer))
@@ -244,6 +297,8 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
             except TimeoutError:
                 yield encode({"type": "error", "error": {"code": "generation_timeout",
                              "message": "Generation exceeded its time limit. Try a shorter prompt or a smaller installed model."}})
+            except ToolError as exc:
+                yield encode({'type': 'error', 'error': {'code': 'shared_error', 'message': str(exc)}})
             except ModelError as exc:
                 yield encode({"type": "error", "error": {"code": exc.code, "message": str(exc)}})
             except Exception:
@@ -260,8 +315,27 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     async def documentation():
         # Self-contained documentation avoids third-party CDN requests.
         return """<!doctype html><html lang="en"><meta charset="utf-8">
-<title>JARVIS API documentation</title><main><h1>JARVIS Local API v0.9.0</h1>
+<title>JARVIS API documentation</title><main><h1>JARVIS Local API v0.11.0</h1>
 <p>Local Ollama conversations, opt-in voice, memory and restricted computer tools. No automatic downloads.</p>
+<h2>Owner and authorized devices</h2><p>All API routes and voice WebSockets require an approved device session.
+Only /auth/session and /auth/login expose minimal pre-login information; /auth/logout clears the current session.
+Create the owner locally using python -m backend.security.setup. POST /auth/login registers a browser after owner-password verification;
+new devices remain pending until approved, or a local one-time approval code is supplied. GET /auth/devices and PUT /auth/devices/{id}
+manage per-device authorization/revocation. Unsafe requests require X-Jarvis-CSRF from /auth/session.
+The backend stays loopback-only; private remote HTTPS uses an explicitly configured Tailscale Serve origin.
+No networking software or system setting is changed automatically. See docs/MULTI_DEVICE.md.</p>
+<h2>Shared completed conversations</h2><p>GET/PUT /shared/settings controls separately approved central chat storage.
+GET/POST /shared/conversations lists/creates threads; GET /shared/conversations/{id} reads recent exchanges.
+POST /chat may use shared_id, shared_revision and shared_request_id with exactly one new user question.
+The server supplies authoritative recent history, rejects stale revisions and saves only completed nonsensitive exchanges.
+Existing approved memory remains one central store; private session chats are not silently copied.</p>
+<h2>Personal productivity</h2><p>All /productivity routes require the localhost session token.
+GET/PUT /productivity/settings controls approved local storage and Calendar/Classroom/memory source selections.
+POST /productivity/overview returns actual source records/status, priorities, project task counts and suggested schedules.
+POST /productivity/tasks and /projects require explicit approval. Task completion updates require approval.
+Source assignment/project imports are explicit and revalidate permissions. POST /productivity/command handles
+read-only commands and task drafts; /productivity/workflow creates a pending overview plan, not execution.
+Suggestions never write Calendar. See docs/PRODUCTIVITY.md for schemas, bounds, assumptions and tests.</p>
 <h2>Google productivity integrations</h2><p>All /integrations/google routes require the localhost tool session token.
 GET /integrations/google/status exposes independent enabled/auth/scope status, never tokens.
 PUT /integrations/google/{service}/settings requires approved=true; services default disabled.
@@ -328,6 +402,27 @@ Temporary context lives in the browser session. SQLite stores only explicitly ap
 <pre>{"error":{"code":"http_404","message":"Not Found"}}</pre>
 <p><a href="/openapi.json">OpenAPI JSON schema</a></p></main></html>"""
 
+    # Built frontend and API share one loopback upstream for the private HTTPS proxy.
+    from fastapi.staticfiles import StaticFiles
+    from fastapi.responses import FileResponse
+    frontend_dist = Path(__file__).resolve().parents[1] / 'frontend' / 'dist'
+    if (frontend_dist / 'assets').is_dir():
+        application.mount('/assets', StaticFiles(directory=frontend_dist / 'assets'), name='frontend-assets')
+
+    @application.get('/', include_in_schema=False)
+    async def frontend():
+        if (frontend_dist / 'index.html').is_file():
+            return FileResponse(frontend_dist / 'index.html', headers={'Cache-Control': 'no-store'})
+        return HTMLResponse('Build the frontend with npm run build, or use the loopback Vite development interface.', status_code=503)
+
+    @application.get('/audio-capture.js', include_in_schema=False)
+    async def audio_worklet():
+        if (frontend_dist / 'audio-capture.js').is_file():
+            return FileResponse(frontend_dist / 'audio-capture.js', media_type='application/javascript')
+        raise HTTPException(status_code=404, detail='Build the frontend audio worklet first.')
+
+    application.add_middleware(AccessMiddleware, store=application.state.access,
+                               remote=application.state.remote, port=settings.port)
     return application
 
 

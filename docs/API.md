@@ -1,8 +1,14 @@
-# JARVIS Local API v0.9.0
+# JARVIS Local API v0.11.0
+
+`GET /system/status` requires owner sign-in and an approved device (also available as `/api/system/status`). It returns `sampled_at` (Unix seconds), `cpu_percent`, `memory_total_bytes`, `memory_available_bytes`, `disk_total_bytes`, `disk_free_bytes`, `uptime_seconds`, and `gpu_percent`. Unsupported/failed measurements are JSON null; CPU is null until two valid samples and GPU is currently always null. The drive is the backend source drive. Samples share a two-second cache; responses remain `Cache-Control: no-store`.
+
+All production APIs (including health/docs/schema) and voice WebSockets require an approved owner/device session. Unsafe requests require the same-origin CSRF header. Only minimal auth setup/session/login/logout routes and compiled login assets are available before authorization. `/api/*` aliases support one-origin built-frontend hosting. See [MULTI_DEVICE.md](MULTI_DEVICE.md) for owner setup, device approval/revocation, private encrypted transport, shared-chat fields, privacy and API contracts. Existing tool/OAuth approvals remain additional requirements.
 
 Start with `python -m backend.main` using the project virtual environment. Default base URL: `http://127.0.0.1:8000`. Ollama is the local text provider; voice input/output, memory and predefined computer tools are opt-in. JARVIS never pulls models. See [Ollama setup](OLLAMA_SETUP.md).
 
 ## Google productivity integrations
+
+The separate `/productivity` API adds opt-in task/project settings, source-aware daily overview, approved creation/completion/imports, read-only/draft-only voice-text commands and pending overview workflows. It reuses local session protection and independent Google/memory consent. See [PRODUCTIVITY.md](PRODUCTIVITY.md) for routes and schedule/source limitations.
 
 API v0.9 adds token-protected `/integrations/google` status, per-service settings/connect/disconnect, Calendar reads/event proposals, Gmail search/message/thread/local-summary and draft/send proposals, Classroom course/assignment reads, and exact-action execution/cancellation. Services default off. OAuth credentials are imported offline and encrypted with Windows-user DPAPI; access/refresh tokens never appear in status responses. The consent callback uses a temporary localhost listener with state/PKCE, not a public callback endpoint. Live API access still requires your own OAuth client, Google consent and any school/admin approval. See [GOOGLE_INTEGRATIONS.md](GOOGLE_INTEGRATIONS.md) for routes, scopes, setup and limits. Automatic workflows and `/chat` cannot issue Google writes.
 

@@ -8,6 +8,12 @@ Backend and frontend have independent dependencies and run lifecycles. Root `req
 
 ## Backend boundaries
 
+Final review changes are recorded in [FINAL_SYSTEM_REPORT.md](FINAL_SYSTEM_REPORT.md). `core/telemetry.py` owns read-only Windows resource sampling with a lock and two-second cache; authenticated `GET /system/status` exposes numeric values and unknowns without filesystem paths. The frontend monitor polls every five seconds, skips hidden pages, aborts timed-out/unmounted requests and clears failed samples. Assistant animation consumes existing voice/playback/chat state rather than introducing a parallel state machine.
+
+Sign-in performs serialized scrypt verification in a worker thread; concurrent sign-ins receive 429 instead of queuing expensive work on the API event loop. Protected responses omit fixed content lengths so authorization revocation can terminate streaming cleanly. Access logs strip query strings and redact Google paths through both direct and `/api` routes. Optional voice settings are validated before network clients/workers are allocated. Shutdown cancels workflows/tools before closing their Google dependency, marks cancelled actions in audit history and drains async workers with bounded waiting. Native work remains cooperatively cancellable and cannot undo an already completed launch.
+
+`security/store.py` owns the single-owner salted scrypt credential, hashed session/device proofs, registration approval and revocation. `security/middleware.py` protects HTTP/WebSocket access, CSRF and streaming authorization and normalizes production `/api` paths. `security/transport.py` permits loopback access or one configured private Tailscale HTTPS origin from a loopback proxy. `security/conversations.py` stores opt-in completed shared chat with authoritative server context and revisions, separate from approved memories. `AccessGate.tsx` gates all private frontend mounts and manages devices; shared controls connect the existing chat UI to central history. Built frontend assets are served by FastAPI for remote use; Vite remains loopback-only development. See [MULTI_DEVICE.md](MULTI_DEVICE.md).
+
 - `core/`: application coordination and shared contracts.
 - `voice/`: audio input and speech adapters.
 - `memory/`: persistence interfaces and implementations.
@@ -25,6 +31,8 @@ Core contains Assistant health coordination, Brain conversation/context policy, 
 `integrations/google/manager.py` is the modular Google service registry and write-proposal coordinator. `calendar.py`, `gmail.py`, and `classroom.py` own separate official REST contracts; `transport.py` enforces fixed origins, bounded responses, safe errors and no write retries. `oauth.py` owns per-service scopes, refresh locks, PKCE/state and ephemeral loopback consent; `secure_store.py` isolates current-Windows-user DPAPI and `setup.py` imports a user-provided desktop client offline. `privacy.py` redacts Google request logging. `api.py` reuses existing local session protection, rather than exposing secrets or broadly opening CORS. Google adapters are not registered as automatic workflow tools. Brain's explicit email-summary method consumes bounded untrusted excerpts through the local model with no tool/memory context. `GooglePanel.tsx` handles capabilities/auth status and exact external-action approval; `GoogleData.tsx` renders each service's data with escaped text. See [GOOGLE_INTEGRATIONS.md](GOOGLE_INTEGRATIONS.md).
 
 ## Frontend boundaries
+
+`productivity/store.py` owns separate opt-in SQLite task/project storage. `service.py` aggregates bounded actual Google data and approved project references with source status and transient import snapshots. `planner.py` implements deterministic priorities/suggestions; `commands.py` recognizes a narrow vocabulary without granting writes. The predefined async `productivity_overview` tool runs through existing automation approval/verification. `useProductivity.ts` routes commands and `ProductivityPanel.tsx` renders source views and local approvals. Source-derived exchanges stay outside AI context/chat archives. See [PRODUCTIVITY.md](PRODUCTIVITY.md).
 
 - `components/`: reusable UI elements.
 - `pages/`: complete page views.

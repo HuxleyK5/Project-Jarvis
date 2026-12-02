@@ -8,9 +8,15 @@ class GoogleAccessFilter(logging.Filter):
         # Uvicorn's access record is (client, method, full_path, version, status).
         if isinstance(record.args, tuple) and len(record.args) == 5:
             values = list(record.args)
-            if str(values[2]).startswith('/integrations/google'):
+            path = str(values[2]).split('?', 1)[0]
+            if path.startswith('/api/'):
+                path = path[4:]
+            if path.startswith('/integrations/google'):
                 values[2] = '/integrations/google/[redacted]'
-                record.args = tuple(values)
+            else:
+                # Memory searches and other API queries can contain private text too.
+                values[2] = path
+            record.args = tuple(values)
         return True
 
 

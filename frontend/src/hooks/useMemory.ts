@@ -9,6 +9,7 @@ export function useMemory() {
   const [entries, setEntries] = useState<SavedMemory[]>([]);
   const [turns, setTurns] = useState<SavedTurn[]>([]);
   const revision = useRef(0);
+  const activeQuery = useRef<string | null>(null);
   useEffect(() => {
     let disposed = false;
     const version = revision.current;
@@ -16,6 +17,19 @@ export function useMemory() {
       .catch(reason => { if (!disposed) setError(reason instanceof Error ? reason.message : 'Memory settings could not be loaded.'); });
     return () => { disposed = true; };
   }, []);
+  useEffect(() => {
+    if (!ready || busy) return;
+    let disposed = false;
+    const timer = window.setInterval(() => {
+      if (activeQuery.current === null) return;
+      const version = revision.current;
+      const query = encodeURIComponent(activeQuery.current);
+      void Promise.all([memoryRequest<SavedMemory[]>(`entries?q=${query}`), memoryRequest<SavedTurn[]>(`conversations?q=${query}`), memoryRequest<MemorySettings>('settings')])
+        .then(([items, history, config]) => { if (!disposed && version === revision.current) { setEntries(items); setTurns(history); setSettings(config); } })
+        .catch(() => {}); // Existing connection indicators report outages; never queue changes.
+    }, 10000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [ready, busy]);
 
   async function action(task: () => Promise<void>) {
     setBusy(true); setError(null);
@@ -24,6 +38,7 @@ export function useMemory() {
     finally { setBusy(false); }
   }
   async function load(query = '') {
+    activeQuery.current = query;
     const version = ++revision.current;
     return action(async () => {
       const [items, history, config] = await Promise.all([
@@ -43,6 +58,7 @@ export function useMemory() {
     return success;
   }
   async function save(kind: SavedMemory['kind'], content: string, approved: boolean, id?: number) {
+    ++revision.current;
     return action(async () => {
       const item = await memoryRequest<SavedMemory>(id === undefined ? 'entries' : `entries/${id}`, id === undefined ? 'POST' : 'PUT', { kind, content, approved });
       setEntries(value => [item, ...value.filter(entry => entry.id !== item.id)]);
@@ -50,6 +66,7 @@ export function useMemory() {
   }
   async function remove(category: 'entries' | 'conversations', id: number | string) {
     if (!window.confirm('Permanently delete this saved item from local memory? This cannot be undone in JARVIS.')) return false;
+    ++revision.current;
     return action(async () => {
       await memoryRequest(`${category}/${id}?confirm=true`, 'DELETE');
       if (category === 'entries') setEntries(value => value.filter(item => item.id !== id));

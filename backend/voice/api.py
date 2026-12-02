@@ -47,6 +47,8 @@ async def listen(socket: WebSocket):
         valid_origin = origin.scheme == "http" and origin.hostname in {"127.0.0.1", "localhost", "::1"} and origin.port in {5173, 4173, socket.app.state.settings.port}
     except ValueError:
         valid_origin = False
+    if getattr(socket.state, 'secure_remote', False) and socket.headers.get('origin') == socket.app.state.remote.origin:
+        valid_origin = True
     if not valid_origin:
         await socket.close(code=1008, reason="Only the local dashboard may open voice capture")
         return
@@ -72,6 +74,9 @@ async def listen(socket: WebSocket):
                                 "message": "Speak now" if mode == "manual" else f"Listening for {service.settings.wake_phrase}"})
         while True:
             message = await asyncio.wait_for(socket.receive(), timeout=30)
+            current_device = socket.app.state.access.identity(socket.cookies.get('jarvis_session', ''), socket.cookies.get('jarvis_device', ''))
+            if not current_device or current_device['status'] != 'approved':
+                raise VoiceError('This device session expired or was revoked.')
             if message["type"] == "websocket.disconnect":
                 break
             if message.get("text") is not None:

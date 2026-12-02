@@ -4,6 +4,8 @@
 def verify(tool, result):
     if not isinstance(result, dict):
         return False, 'Tool returned no structured result.'
+    if tool == 'productivity_overview':
+        return isinstance(result.get('sources'), dict) and isinstance(result.get('tasks'), list) and isinstance(result.get('summary'), str), 'Source-attributed overview returned; unavailable sources and schedule assumptions remain explicit.'
     if tool == 'system_info':
         valid = isinstance(result.get('os'), str) and type(result.get('workspace_disk_total_bytes')) is int and result['workspace_disk_total_bytes'] > 0
         return valid, 'System information returned; unknown hardware fields remain unknown.'

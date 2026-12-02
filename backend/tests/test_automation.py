@@ -20,7 +20,7 @@ from backend.automation.models import WorkflowPlan
 from backend.automation.scheduler import WorkflowScheduler
 from backend.config import Settings
 from backend.core.brain import Brain
-from backend.main import create_app
+from backend.tests.support import create_test_app as create_app
 from backend.tests.test_tools import SelectionProvider
 from backend.tools.registry import ToolError, ToolRegistry
 

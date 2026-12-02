@@ -1,0 +1,11 @@
+export interface ProductivitySettings { enabled: boolean; use_calendar: boolean; use_classroom: boolean; use_memory: boolean; allowed: boolean }
+export interface Task { id: number; title: string; due_at: string | null; priority: string; estimated_minutes: number; project_id: number | null; completed: boolean; source_key: string | null }
+export interface Project { id: number; name: string; total: number; completed: number; progress_percent: number | null }
+export interface Responsibility { id: string; title: string; source: string; due_at: string | null; course?: string; priority_reason?: string }
+export interface Overview { id: string; day: string; generated_at: string; summary: string; sources: Record<string, { status: string; detail: string }>; tasks: Task[]; projects: Project[]; saved_projects: { id: number; content: string }[]; classes: { id: string; name: string; assignments: Responsibility[]; status: string; detail: string }[]; deadlines: Responsibility[]; prioritized: Responsibility[]; events: { id: string; summary?: string; start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string } }[]; schedule: { blocks: { id: string; title: string; source: string; start: string; end: string; duration_basis: string; completion_unknown: boolean }[]; unscheduled: string[]; provisional: boolean; assumptions: string[] } }
+export function localDay(date = new Date()) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; }
+export function dayRequest(day: string, start = 9, end = 17) { return { day, utc_offset_minutes: -new Date(`${day}T12:00:00`).getTimezoneOffset(), work_start: start, work_end: end }; }
+export function productivityIntent(text: string) {
+  const value = text.trim().replace(/^(?:hey\s+)?jarvis[\s,:.!]*/i, '').replace(/[.?!]+$/, '');
+  return /^(what do i (have|need) to do today|show (me )?my (daily overview|upcoming assignments|assignments|deadlines|projects)|what is on my schedule today|give me an overview of my projects|organi[sz]e my schedule for (today|tomorrow)|plan my day (today|tomorrow)|add .+ to my task list|add (a )?task\s*[:\-]?\s+.+|add to my task list)$/i.test(value);
+}

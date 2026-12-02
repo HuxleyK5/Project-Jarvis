@@ -35,7 +35,7 @@ class AutomationEngine:
         if not approved:
             raise ToolError('Explicit workflow permission approval is required.', 403)
         if not set(automatic_tools).issubset(LOW_RISK):
-            raise ToolError('Only system_info, list_directory and search_files may be automatic.', 403)
+            raise ToolError('Only eligible read-only tools may be automatic.', 403)
         self.revision += 1
         self.enabled = False
         for item in list(self.workflows.values()):

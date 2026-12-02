@@ -27,7 +27,7 @@ from backend.integrations.google.oauth import TOKEN_URL
 from backend.integrations.google.privacy import GoogleAccessFilter, GoogleHTTPFilter
 from backend.integrations.google.secure_store import SecureStore, dpapi
 from backend.integrations.google.setup import import_client
-from backend.main import create_app
+from backend.tests.support import create_test_app as create_app
 from backend.tests.test_tools import SelectionProvider
 
 
@@ -66,7 +66,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.store = MemoryStore()
         self.requests = []
-        self.responses = {}
+        self.responses = {('GET', '/gmail/v1/users/me/profile'): (200, {'emailAddress': 'sender@example.org'})}
         self.token_status = 200
         self.token_scopes = scopes_for('calendar')
         async def handler(request):
@@ -104,7 +104,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any('coursework.me.readonly' in value for value in scopes_for('classroom')))
         await self.enable('gmail', write=True, send=False)
         with self.assertRaises(GoogleError):
-            self.manager.propose('gmail', 'send_message', {'to': ['recipient@example.org'], 'subject': 'test', 'body': 'test'})
+            await self.manager.propose('gmail', 'send_message', {'to': ['recipient@example.org'], 'subject': 'test', 'body': 'test'})
 
     async def test_calendar_reads_bounded_upcoming_events(self):
         await self.enable('calendar')
@@ -119,7 +119,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
     async def test_calendar_create_requires_immutable_single_use_approval(self):
         await self.enable('calendar', write=True)
         payload = {'title': 'Synthetic proposed event', 'start': '2026-12-01T10:00:00-07:00', 'end': '2026-12-01T11:00:00-07:00', 'description': 'Synthetic'}
-        proposal = self.manager.propose('calendar', 'create_event', payload)
+        proposal = await self.manager.propose('calendar', 'create_event', payload)
         proposal['payload']['title'] = 'Changed client snapshot'
         with self.assertRaises(GoogleError):
             await self.manager.execute(proposal['id'], False)
@@ -166,17 +166,18 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
         payload = {'to': ['recipient@example.org'], 'subject': 'Synthetic subject', 'body': 'Synthetic exact body'}
         self.responses['POST', '/gmail/v1/users/me/drafts'] = (200, {'id': 'draft1', 'message': {'id': 'draft-message'}})
         self.responses['POST', '/gmail/v1/users/me/messages/send'] = (200, {'id': 'sent1', 'threadId': 'sentthread'})
-        draft = self.manager.propose('gmail', 'create_draft', payload)
+        draft = await self.manager.propose('gmail', 'create_draft', payload)
         await self.manager.execute(draft['id'], True)
-        self.assertEqual(len(self.requests), 1)
-        send = self.manager.propose('gmail', 'send_message', payload)
+        self.assertEqual(sum(r.method == 'POST' for r in self.requests), 1)
+        send = await self.manager.propose('gmail', 'send_message', payload)
         with self.assertRaises(GoogleError):
             await self.manager.execute(send['id'], False)
-        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(sum(r.method == 'POST' for r in self.requests), 1)
         await self.manager.execute(send['id'], True)
         raw = json.loads(self.requests[-1].content)['raw']
         message = message_from_bytes(base64.urlsafe_b64decode(raw))
         self.assertEqual(message['To'], 'recipient@example.org')
+        self.assertEqual(message['From'], 'sender@example.org')
         self.assertEqual(message['Subject'], payload['subject'])
         self.assertIsNone(message['Bcc'])
         self.assertNotIn('draft1', self.requests[-1].content.decode())
@@ -246,28 +247,28 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
     async def test_proposal_expiry_revocation_cancellation_and_uncertain_result(self):
         await self.enable('gmail', write=True)
         payload = {'to': ['recipient@example.org'], 'subject': 'Synthetic', 'body': 'Synthetic'}
-        expired = self.manager.propose('gmail', 'create_draft', payload)
+        expired = await self.manager.propose('gmail', 'create_draft', payload)
         self.manager.proposals[expired['id']]['_created'] -= 301
         with self.assertRaises(GoogleError):
             await self.manager.execute(expired['id'], True)
-        cancelled = self.manager.propose('gmail', 'create_draft', payload)
+        cancelled = await self.manager.propose('gmail', 'create_draft', payload)
         self.manager.cancel(cancelled['id'])
         with self.assertRaises(GoogleError):
             await self.manager.execute(cancelled['id'], True)
-        invalidated = self.manager.propose('gmail', 'create_draft', payload)
+        invalidated = await self.manager.propose('gmail', 'create_draft', payload)
         await self.manager.auth.configure('gmail', True, False, False, 'student', True)
         with self.assertRaises(GoogleError):
             await self.manager.execute(invalidated['id'], True)
-        self.assertFalse(self.requests)
+        self.assertFalse(any(r.method == 'POST' for r in self.requests))
         await self.enable('gmail', write=True)
-        uncertain = self.manager.propose('gmail', 'create_draft', payload)
+        uncertain = await self.manager.propose('gmail', 'create_draft', payload)
         self.responses['POST', '/gmail/v1/users/me/drafts'] = (500, {})
         with self.assertRaises(GoogleError):
             await self.manager.execute(uncertain['id'], True)
         self.assertEqual(self.manager.view(uncertain['id'])['status'], 'not_completed_or_unknown')
         with self.assertRaises(GoogleError):
             await self.manager.execute(uncertain['id'], True)
-        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(sum(r.method == 'POST' for r in self.requests), 1)
 
     async def callback(self, flow, query):
         parsed = urlsplit(flow['redirect'])
@@ -313,7 +314,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_connect_invalidates_previous_account_proposals(self):
         await self.enable('calendar', write=True)
-        proposal = self.manager.propose('calendar', 'create_event', {'title': 'Test', 'start': '2026-12-01T10:00:00Z', 'end': '2026-12-01T11:00:00Z'})
+        proposal = await self.manager.propose('calendar', 'create_event', {'title': 'Test', 'start': '2026-12-01T10:00:00Z', 'end': '2026-12-01T11:00:00Z'})
         await self.manager.auth.begin('calendar')
         with self.assertRaises(GoogleError):
             await self.manager.execute(proposal['id'], True)

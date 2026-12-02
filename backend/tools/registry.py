@@ -51,7 +51,16 @@ class WebsiteInput(Inputs):
     website: str = Field(min_length=1, max_length=36)
 
 
+# Lazy import avoids a dependency from productivity models back into this module.
+class ProductivityInput(Inputs):
+    day: str = Field(default='', max_length=10)
+    utc_offset_minutes: int = Field(default=-420, ge=-840, le=840)
+    work_start: int = Field(default=9, ge=0, le=22)
+    work_end: int = Field(default=17, ge=1, le=23)
+
+
 DEFINITIONS = {
+    'productivity_overview': ('Read an opt-in actual-data daily overview; no task or calendar writes.', ProductivityInput),
     'system_info': ('Retrieve basic OS, CPU, RAM and workspace disk information.', Empty),
     'list_directory': ('List up to 100 immediate files/folders inside an approved folder.', FileInput),
     'search_files': ('Search names, not contents, inside an approved folder; bounded recursive traversal.', SearchInput),
@@ -87,6 +96,7 @@ class ToolRegistry:
         self.events = deque(maxlen=200)
         self.lock = threading.RLock()
         self.tasks = set()
+        self.productivity_handler = None
 
     def catalog(self):
         return [{'name': name, 'description': description, 'input_schema': schema.model_json_schema()}
@@ -127,12 +137,7 @@ class ToolRegistry:
                 self.enabled = False
             for job in self.jobs.values():
                 if job['status'] in {'pending', 'running'}:
-                    job['_cancel'].set()
-                    job['status'] = 'cancelled'
-                    try:
-                        self._audit(job['tool'], 'cancelled', job['id'])
-                    except ToolError:
-                        pass
+                    self.cancel(job['id'])
             self._audit('policy', 'permissions_changed')
             self.enabled = enabled
             self.roots, self.applications, self.websites = roots, list(dict.fromkeys(applications)), sites
@@ -178,8 +183,13 @@ class ToolRegistry:
             raise ToolError('Computer tools are disabled. Approve session permissions first.', 403)
         if name not in DEFINITIONS:
             raise ToolError('Unknown tool.', 422)
+        if name == 'productivity_overview' and self.productivity_handler is None:
+            raise ToolError('Productivity overview is unavailable.', 503)
         try:
             args = DEFINITIONS[name][1].model_validate(arguments).model_dump()
+            if name == 'productivity_overview':
+                from backend.productivity.models import DayRequest
+                args = DayRequest.model_validate(args).model_dump()
         except ValidationError:
             raise ToolError('Tool inputs do not match its schema.', 422)
         if name in {'list_directory', 'search_files', 'read_text'}:
@@ -226,6 +236,8 @@ class ToolRegistry:
             if job['status'] in {'pending', 'running'}:
                 job['_cancel'].set()
                 job['status'] = 'cancelled'
+                if job['tool'] == 'productivity_overview' and job.get('_task'):
+                    job['_task'].cancel()
                 try:
                     self._audit(job['tool'], 'cancelled', job_id)
                 except ToolError:
@@ -250,7 +262,8 @@ class ToolRegistry:
                 raise ToolError('Another tool is running. Cancel it or wait.', 429)
             self._audit(job['tool'], 'running', job_id)  # fail closed before any OS action
             job['status'] = 'running'
-            task = asyncio.create_task(asyncio.to_thread(self._run, job))
+            task = asyncio.create_task(self._run_productivity(job) if job['tool'] == 'productivity_overview' else asyncio.to_thread(self._run, job))
+            job['_task'] = task
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
         return self.view(job_id)
@@ -292,6 +305,25 @@ class ToolRegistry:
                     self._audit(job['tool'], 'failed', job['id'])
                 except ToolError:
                     job['error'] = 'Audit log is unavailable; further actions are blocked until it is writable.'
+
+    async def _run_productivity(self, job):
+        from backend.productivity.models import DayRequest
+        try:
+            async with asyncio.timeout(18):
+                result = await self.productivity_handler(DayRequest.model_validate(job['arguments']))
+            with self.lock:
+                if job['_cancel'].is_set():
+                    return
+                self._audit(job['tool'], 'completed', job['id'])
+                job['status'], job['result'] = 'completed', result
+        except Exception:
+            with self.lock:
+                if not job['_cancel'].is_set():
+                    job['status'], job['error'] = 'failed', 'Productivity overview unavailable, disabled or timed out. No writes occurred.'
+                    try:
+                        self._audit(job['tool'], 'failed', job['id'])
+                    except ToolError:
+                        pass
 
     def _perform(self, name, args, cancel):
         deadline = time.monotonic() + 10
@@ -411,4 +443,4 @@ class ToolRegistry:
         with self.lock:
             for job in self.jobs.values():
                 if job['status'] in {'pending', 'running'}:
-                    job['_cancel'].set()
+                    self.cancel(job['id'])

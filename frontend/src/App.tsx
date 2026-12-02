@@ -1,5 +1,6 @@
 import HomePage from './pages/HomePage';
+import AccessGate from './components/AccessGate';
 
 export default function App() {
-  return <HomePage />;
+  return <AccessGate><HomePage /></AccessGate>;
 }

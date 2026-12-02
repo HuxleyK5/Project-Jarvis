@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from backend.config import Settings
 from backend.core.brain import Brain
 from backend.core.context import follow_up, recalling_archive
-from backend.main import create_app
+from backend.tests.support import create_test_app as create_app
 from backend.memory.manager import MemoryManager
 from backend.tests.test_chat import TestProvider
 

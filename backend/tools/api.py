@@ -11,6 +11,9 @@ from backend.tools.registry import Inputs, ToolError
 
 
 def dashboard(request: Request):
+    identity = getattr(request.state, 'identity', None)
+    if identity and identity['status'] == 'approved':
+        return  # Global access middleware already validated origin, HTTPS and device.
     # Loopback binding alone does not protect against malicious web pages or DNS rebinding.
     host = request.url.hostname
     if host not in {'127.0.0.1', 'localhost', '::1'}:

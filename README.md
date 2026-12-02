@@ -1,5 +1,9 @@
 # JARVIS
 
+Final review (December 2, 2026): see [FINAL_SYSTEM_REPORT.md](docs/FINAL_SYSTEM_REPORT.md) for verified capabilities, fixes, test evidence, and remaining setup limits. Actual local AI, physical voice conversation, Google accounts, and private-network phone access still require setup and live validation.
+
+**Phase 7 security:** production APIs now require owner sign-in and an approved device, including on localhost. Before first use, run `.\.venv\Scripts\python.exe -B -m backend.security.setup` on the central computer, then sign in with its one-time device code. No owner password was created automatically. See [MULTI_DEVICE.md](docs/MULTI_DEVICE.md) for setup and private HTTPS remote access.
+
 Personal AI assistant project built incrementally. Current scope: local Ollama conversation brain, streaming FastAPI chat, and responsive React dashboard. Phase 2 adds opt-in local voice input; optional Piper voice output is implemented. Phase 3 adds opt-in SQLite memory. Phase 4 adds predefined permission-controlled computer tools and a bounded approved workflow engine. Phase 5 adds independently authorized Google productivity integrations.
 
 This repository is the JARVIS root; no nested JARVIS directory is needed.
@@ -12,6 +16,8 @@ This repository is the JARVIS root; no nested JARVIS directory is needed.
 | backend/core/ | Assistant coordination, personality, context policy, and provider contract |
 | backend/voice/ | Optional wake detection, speech recognition, consent-gated audio sessions, and diagnostics |
 | backend/memory/ | SQLite manager, approval/privacy guard, search, and management API |
+| backend/security/ | Owner sign-in, CSRF/transport protection, device approvals/revocation and opt-in shared chats |
+| backend/productivity/ | Opt-in tasks/projects, real-source daily overview, schedule suggestions and voice/text commands |
 | backend/automation/ | Ordered workflow plans, risk permissions, execution/verification/history, and optional APScheduler adapter |
 | backend/tools/ | Strict tool catalog, session permissions, approval/cancellation, read-only file tools and Windows launch adapters |
 | backend/integrations/ | Local Ollama adapter and provider factory |
@@ -56,7 +62,9 @@ Start the backend:
 .\.venv\Scripts\python.exe -m backend.main
 ```
 
-The server binds to `127.0.0.1:8000`. Stop it with Ctrl+C. To choose another local port, set `$env:JARVIS_PORT = "8001"` before starting. Use this entry point to apply host validation rather than overriding the binding through another launcher.
+The server binds to `127.0.0.1:8000`. Stop it with Ctrl+C; restart after code/configuration changes. To choose another local port, set `$env:JARVIS_PORT = "8001"` before starting. Use this entry point to apply host validation rather than overriding the binding through another launcher.
+
+After building the frontend with `npm run build` from `frontend/`, open **http://127.0.0.1:8000/** and sign in. This serves the production dashboard and API together; the backend must remain running. On a fresh setup, first run the owner setup command above. Health/documentation URLs opened without browser sign-in return 401 by design.
 
 - Health: http://127.0.0.1:8000/health
 - Offline API documentation: http://127.0.0.1:8000/docs
@@ -68,7 +76,7 @@ Documentation makes no CDN requests. Health always distinguishes backend livenes
 
 The default is **qwen3:4b**, following the hardware report's preferred small quantized model range, with a 4096-token context and 512-token output limit. Set `$env:JARVIS_MODEL = "another-installed-model"` before backend startup to change models. Model/provider settings and timeouts are documented in `.env.example` and [Ollama setup](docs/OLLAMA_SETUP.md). Restart after changing configuration. All Ollama requests use a validated loopback HTTP origin; JARVIS never downloads models automatically.
 
-**Current setup limit:** Ollama was not reachable on November 16, 2026. The machine's Windows build and NVIDIA driver are below current Ollama prerequisites. Actual AI communication remains untested. Follow the compatibility review and approval-dependent setup steps in [OLLAMA_SETUP.md](docs/OLLAMA_SETUP.md) before installing anything or downloading a model.
+**Current setup limit:** Ollama discovery timed out again during the December 2, 2026 final review. Actual AI communication remains untested. [OLLAMA_SETUP.md](docs/OLLAMA_SETUP.md) records the earlier OS/driver compatibility findings; verify current requirements before any separately approved installation, model download or system change.
 
 Run backend automated tests without starting a separate server:
 
@@ -89,6 +97,8 @@ npm run dev
 Open http://127.0.0.1:5173 in your browser on this computer. Keep both terminals running. The frontend and backend bind only to loopback; the frontend calls `/api/health` through Vite's local proxy to `127.0.0.1:8000`. If the backend port changes, update the proxy target in `frontend/vite.config.ts` as well. A port already in use produces an explicit error rather than silently choosing another port.
 
 The HUD includes an animated core, session conversation, activity history, system status, date/time in your browser's timezone, and a command input. Health checks run immediately and every 10 seconds, with a 4-second timeout and a manual refresh control. Connection failures and reconnections are shown honestly.
+
+The core reflects listening, thinking and speech playback; its glow and waveform respond to actual audio levels. The authenticated system monitor samples Windows CPU, available RAM, backend-drive free space and uptime every five seconds while the page is visible. Failed samples clear stale values. CPU needs two samples; GPU telemetry is explicitly unavailable. Monitoring uses read-only standard-library calls and a shared two-second cache, with no additional dependency.
 
 Typed messages now call `POST /api/chat`, proxied to backend `/chat`, and model text appears as it streams. Stop cancels the request. Recent successfully completed question/answer pairs are sent with follow-up questions; failed, cancelled, and partial turns remain visible but are excluded from context. Temporary transcripts live in browser memory and clear on reload; separately opted-in SQLite archives persist. Backend restart alone does not erase the open page's context; reloading it does. Activity history keeps the latest 50 session events. Provider errors are shown explicitly without generated fallback replies.
 
@@ -191,3 +201,9 @@ The dashboard's **GOOGLE PRODUCTIVITY** panel provides independently enabled Cal
 No dependencies were installed. Credentials use native Windows DPAPI encryption. Supply your own **Desktop app** OAuth client JSON through the offline import command, then connect each desired service using Google's browser consent. No credentials are hardcoded or entered into chat. [GOOGLE_INTEGRATIONS.md](docs/GOOGLE_INTEGRATIONS.md) contains setup, minimum scopes, storage/privacy details, API limits, run/test commands and verification limitations. Live Google account access is unverified because no credentials/consent were supplied.
 
 Startup is unchanged: `.\.venv\Scripts\python.exe -B -m backend.main` from the root; `npm run dev` from `frontend`; open `http://127.0.0.1:5173`. Restart for API v0.9.0. Test with the backend unittest suite, `npm run build`, and `npm test`.
+
+## Personal productivity
+
+API v0.10 adds PERSONAL PRODUCTIVITY: daily actual-source overview, deadlines, assignments by class, upcoming events, prioritized tasks, suggested work blocks and project progress. Explicitly approve local storage and selected sources. Google and memory keep independent permissions; unavailable sources are labelled, never replaced with examples. Project progress counts completed linked tasks and remains unknown without tasks. Suggestions never modify Calendar.
+
+Type or speak “JARVIS, what do I have to do today?”, “Show me my upcoming assignments”, “Organize my schedule for tomorrow”, “Give me an overview of my projects”, or “Add Read chapter three to my task list”. Task commands prepare drafts for approval; ambiguous “this” asks for a title. These source-derived replies work without Ollama and stay outside AI context/chat archives. A read-only overview tool also works through existing automation approvals. See [PRODUCTIVITY.md](docs/PRODUCTIVITY.md) for run/test commands, source bounds, assumptions and privacy. No dependency/model installation was performed.

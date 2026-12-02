@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from backend.config import Settings
 from backend.core.assistant import Assistant
 from backend.core.providers import ModelStatus
-from backend.main import create_app
+from backend.tests.support import create_test_app as create_app
 
 
 class SettingsTests(unittest.TestCase):

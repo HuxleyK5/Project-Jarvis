@@ -15,6 +15,7 @@ function ServiceCard({ status, api, refresh, onActivity }: { status: GoogleStatu
   const [actionApproved, setActionApproved] = useState(false);
   const [forgetApproved, setForgetApproved] = useState(false);
   const service = status.service;
+  const remoteBrowser = location.hostname.endsWith('.ts.net');
   useEffect(() => { setEnabled(status.enabled); setWrite(status.write); setSend(status.send); setRole(status.role); setApproved(false); }, [status.enabled, status.write, status.send, status.role]);
   useEffect(() => { if (status.status !== 'authorizing') setUrl(''); }, [status.status]);
   async function run(action: () => Promise<void>) {
@@ -38,13 +39,16 @@ function ServiceCard({ status, api, refresh, onActivity }: { status: GoogleStatu
       <label><input type="checkbox" checked={approved} onChange={event => setApproved(event.target.checked)} />I approve these {service} capabilities and encrypted local OAuth token storage</label>
       <button type="button" disabled={!approved} onClick={() => void run(async () => {
         await api(`/${service}/settings`, 'PUT', { enabled, write, send, role, approved: true }); setProposal(null); setApproved(false); setUrl('');
+        window.dispatchEvent(new Event('jarvis-google-permissions'));
         onActivity(`Google ${service}: capabilities updated`, false);
       })}>Apply {service} capabilities</button>
     </fieldset>
     <details><summary>Requested OAuth scopes · {service}</summary><ul>{status.requested_scopes.map(scope => <li key={scope}><code>{scope}</code></li>)}</ul><p>Only this service is requested during its consent flow. No account identity/profile scope is requested. Capabilities reset to disabled on backend restart; encrypted tokens remain until disconnected.</p></details>
     {!status.client_configured && <p>OAuth client setup required. Import your own Desktop app client JSON using the offline setup instructions in docs/GOOGLE_INTEGRATIONS.md. Do not paste credentials into chat. No Google account has been connected automatically.</p>}
-    <div className="voice-actions"><button type="button" disabled={busy || !status.enabled || !status.client_configured} onClick={() => void run(async () => {
+    {remoteBrowser && <p>Complete initial/renewed Google Desktop OAuth consent on the central computer. Authorized remote devices can use its already connected data.</p>}
+    <div className="voice-actions"><button type="button" disabled={busy || !status.enabled || !status.client_configured || remoteBrowser} onClick={() => void run(async () => {
       setProposal(null);
+      window.dispatchEvent(new Event('jarvis-google-permissions'));
       const result = await api<{ authorization_url: string }>(`/${service}/connect`, 'POST', { approved: true });
       const target = new URL(result.authorization_url);
       if (target.origin !== 'https://accounts.google.com' || target.pathname !== '/o/oauth2/v2/auth') throw new Error('Unexpected Google authorization URL.');
@@ -70,6 +74,7 @@ function ServiceCard({ status, api, refresh, onActivity }: { status: GoogleStatu
     </section>}
     {status.saved_authorization && <div><label><input type="checkbox" checked={forgetApproved} onChange={event => setForgetApproved(event.target.checked)} />I confirm forgetting local {service} authorization</label><button type="button" disabled={busy || !forgetApproved} onClick={() => void run(async () => {
       await api(`/${service}/disconnect`, 'POST', { approved: true }); setProposal(null); setForgetApproved(false); setUrl(''); onActivity(`Google ${service}: disconnected locally`, false);
+      window.dispatchEvent(new Event('jarvis-google-permissions'));
     })}>Disconnect Google {service} and forget tokens</button><p>Disconnect removes local tokens; review Google Account third-party access to revoke the cloud grant. Revoking the shared OAuth client there can affect the other services.</p></div>}
     {busy && <p role="status">Google request in progress. Started external writes cannot be recalled.</p>}
     {notice && <p className="memory-notice" role="status">{notice}</p>}

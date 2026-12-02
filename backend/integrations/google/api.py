@@ -41,6 +41,8 @@ async def settings(service: Service, body: Capabilities, request: Request):
 
 @router.post('/{service}/connect')
 async def connect(service: Service, body: Approval, request: Request):
+    if getattr(request.state, 'secure_remote', False):
+        raise GoogleError('Complete Desktop OAuth consent in a browser on the central computer. Already connected Google data is usable from authorized remote devices.', 409)
     if not body.approved:
         raise GoogleError('Approve opening Google OAuth consent for these scopes.', 403)
     request.app.state.google.invalidate(service)

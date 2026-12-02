@@ -1,6 +1,8 @@
-export default function AssistantCore({ online }: { online: boolean }) {
+import type { CSSProperties } from 'react';
+
+export default function AssistantCore({ online, mode = 'idle', level = 0 }: { online: boolean; mode?: string; level?: number }) {
   return (
-    <div className={`assistant-core ${online ? 'core-online' : ''}`} aria-label="Animated JARVIS visualization, decorative">
+    <div className={`assistant-core ${online ? 'core-online' : ''} core-${mode}`} style={{ '--audio-level': Math.max(0, Math.min(1, level)) } as CSSProperties} aria-label={`JARVIS visualization: ${online ? mode : 'offline'}`}>
       <div className="orbit orbit-outer" />
       <div className="orbit orbit-ticks" />
       <div className="orbit orbit-segments" />

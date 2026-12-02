@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from backend.config import Settings
 from backend.core.brain import Brain
 from backend.core.providers import ModelStatus
-from backend.main import create_app
+from backend.tests.support import create_test_app as create_app
 from backend.tools.registry import ToolRegistry, ToolError
 
 
@@ -298,7 +298,7 @@ class ToolAPITests(unittest.TestCase):
 
     def test_settings_default_off_and_schema_available(self):
         self.assertFalse(self.client.get('/tools/policy', headers=self.headers).json()['enabled'])
-        self.assertEqual(len(self.client.get('/tools/session').json()['catalog']), 6)
+        self.assertEqual(len(self.client.get('/tools/session').json()['catalog']), 7)
         self.assertEqual(self.client.post('/tools/proposals', headers=self.headers, json={'tool': 'system_info'}).status_code, 403)
 
 

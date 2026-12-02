@@ -2,7 +2,7 @@
 
 from backend.tools.registry import ToolError
 
-LOW_RISK = {'system_info', 'list_directory', 'search_files'}
+LOW_RISK = {'system_info', 'list_directory', 'search_files', 'productivity_overview'}
 
 
 def classify(registry, name, arguments, automatic):

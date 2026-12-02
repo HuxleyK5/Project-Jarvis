@@ -1,5 +1,22 @@
 import { test, expect } from '@playwright/test';
 
+test('shows real host telemetry and clears stale values when monitoring fails', async ({ page, request }) => {
+  const response = await request.get('/api/system/status');
+  expect(response.ok()).toBeTruthy();
+  const sample = await response.json();
+  expect(sample.disk_total_bytes).toBeGreaterThan(0);
+  expect(sample.disk_free_bytes).toBeGreaterThanOrEqual(0);
+  expect(sample.gpu_percent).toBeNull();
+  await page.goto('/');
+  const monitor = page.getByLabel('Live system monitoring');
+  await expect(monitor).toContainText('LIVE / 5 SEC');
+  await expect(monitor).toContainText('GPU monitoring unavailable');
+  await expect(page.getByLabel('JARVIS visualization: idle')).toBeVisible();
+  await page.route('**/api/system/status', route => route.fulfill({ status: 503, body: '{}' }));
+  await expect(monitor).toContainText('No current sample', { timeout: 10000 });
+  await expect(monitor).toContainText('Unknown');
+});
+
 test('connects to the real backend and reports actual model availability', async ({ page, request }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

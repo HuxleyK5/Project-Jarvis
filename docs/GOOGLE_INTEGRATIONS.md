@@ -83,6 +83,8 @@ Event creation, draft creation and email sending each require an immutable propo
 
 Draft creation does **not** send. A send proposal sends the exact reviewed plain-text MIME as a new message. It does not silently send an existing Google draft that another client could have changed. There is no automatic scheduling/workflow registration for Google writes in this phase. Official methods: [draft creation](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create), [message sending](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send).
 
+Preparing a mail proposal reads the authenticated sender through Gmail's profile endpoint using the existing read scope. The sender is included in the reviewed snapshot; MIME has explicit From/Date/Message-ID headers. No additional Google identity/profile scope or sender alias is introduced.
+
 No write is automatically retried. Network failure or an invalid response can leave the outcome unknown after Google accepted the request; the proposal records that uncertainty and cannot be replayed. Inspect Google before making a new proposal to avoid duplicates. Calendar proposals use a stable client-generated event ID. A completed result reports Google's resource ID, rather than claiming the content was viewed or an email was read by its recipient.
 
 ## Authentication and API restrictions

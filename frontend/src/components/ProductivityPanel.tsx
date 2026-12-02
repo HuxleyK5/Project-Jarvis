@@ -1,0 +1,62 @@
+import { useEffect, useState } from 'react';
+import { useProductivity } from '../hooks/useProductivity';
+
+export default function ProductivityPanel({ productivity: p }: { productivity: ReturnType<typeof useProductivity> }) {
+  const [enabled, setEnabled] = useState(false);
+  const [calendar, setCalendar] = useState(false);
+  const [classroom, setClassroom] = useState(false);
+  const [memory, setMemory] = useState(false);
+  const [approved, setApproved] = useState(false);
+  const [taskApproved, setTaskApproved] = useState(false);
+  const [due, setDue] = useState('');
+  const [priority, setPriority] = useState('normal');
+  const [minutes, setMinutes] = useState(30);
+  const [project, setProject] = useState('');
+  const [projectName, setProjectName] = useState('');
+  useEffect(() => { setEnabled(p.settings.enabled); setCalendar(p.settings.use_calendar); setClassroom(p.settings.use_classroom); setMemory(p.settings.use_memory); setApproved(false); }, [p.settings]);
+  useEffect(() => setTaskApproved(false), [p.taskDraft, due, priority, minutes, project]);
+  const snapshot = p.overview;
+  return <details className="voice-controls capability-controls productivity-controls" id="productivity" open={p.open} onToggle={event => p.setOpen(event.currentTarget.open)}><summary>PERSONAL PRODUCTIVITY · {p.settings.enabled ? 'ENABLED' : 'OFF'}</summary>
+    <p>Actual source records only. Local task storage is separate from chat memory. Google sources require their own connection and permission. Schedule blocks are suggestions, never Calendar writes.</p>
+    <fieldset disabled={!p.ready || p.busy}><legend>Storage and source permissions</legend>
+      <label><input type="checkbox" checked={enabled} onChange={event => { setEnabled(event.target.checked); setApproved(false); }} />Enable persistent local tasks and projects</label>
+      <label><input type="checkbox" checked={calendar} onChange={event => { setCalendar(event.target.checked); setApproved(false); }} />Include connected Calendar data</label>
+      <label><input type="checkbox" checked={classroom} onChange={event => { setClassroom(event.target.checked); setApproved(false); }} />Include connected Classroom data</label>
+      <label><input type="checkbox" checked={memory} onChange={event => { setMemory(event.target.checked); setApproved(false); }} />Include approved project memories</label>
+      <label><input type="checkbox" checked={approved} onChange={event => setApproved(event.target.checked)} />I approve saving local productivity items and reading the selected sources</label>
+      <button type="button" disabled={!approved || !p.settings.allowed} onClick={() => void p.act(async () => { await p.configure({ enabled, use_calendar: calendar, use_classroom: classroom, use_memory: memory }); setApproved(false); })}>Apply productivity permissions</button>
+      <button type="button" disabled={!p.settings.enabled} onClick={() => void p.act(() => p.configure({ enabled: false, use_calendar: false, use_classroom: false, use_memory: false }))}>Disable productivity</button>
+    </fieldset>
+    <fieldset disabled={!p.settings.enabled || p.busy}><legend>Daily overview</legend>
+      <div className="productivity-inputs"><label>Selected day<input aria-label="Productivity day" type="date" value={p.day} onChange={event => p.setDay(event.target.value)} /></label>
+        <label>Suggested workday starts<input aria-label="Workday start hour" type="number" min={0} max={22} value={p.workStart} onChange={event => p.setWorkStart(Number(event.target.value))} /></label>
+        <label>Suggested workday ends<input aria-label="Workday end hour" type="number" min={1} max={23} value={p.workEnd} onChange={event => p.setWorkEnd(Number(event.target.value))} /></label></div>
+      <button type="button" onClick={() => void p.act(async () => { await p.refresh(); })}>Refresh daily productivity overview</button>
+      <button type="button" onClick={() => void p.act(async () => { await p.api('/workflow', 'POST', { day: p.day, utc_offset_minutes: -new Date(`${p.day}T12:00:00`).getTimezoneOffset(), work_start: p.workStart, work_end: p.workEnd }); p.setNotice('Overview workflow plan created. Review it in WORKFLOWS before starting; its normal permissions apply.'); })}>Plan overview in automation</button>
+    </fieldset>
+    {snapshot && <><p className="productivity-summary" role="status">{snapshot.summary}</p><p>Snapshot: {new Date(snapshot.generated_at).toLocaleString()}. Refresh after source changes. The selected date's browser UTC offset is used; no cross-zone/DST prediction is made.</p>
+      <div className="productivity-sources">{Object.entries(snapshot.sources).map(([name, source]) => <article key={name}><strong>{name.toUpperCase()} · {source.status.replaceAll('_', ' ')}</strong><p>{source.detail}</p></article>)}</div>
+      <div className="productivity-grid"><section aria-label="Upcoming responsibilities"><h3>UPCOMING DEADLINES</h3>{snapshot.deadlines.length ? <ol>{snapshot.deadlines.map(item => <li key={item.id}><strong>{item.title}</strong><p>{item.due_at} · {item.source}{item.course ? ` · ${item.course}` : ''}</p><p>{item.priority_reason}</p></li>)}</ol> : <p>No deadlines returned from the available selected sources. This does not prove none exist elsewhere.</p>}</section>
+        <section aria-label="Prioritized task list"><h3>PRIORITIZED TASKS</h3>{snapshot.prioritized.length ? <ol>{snapshot.prioritized.slice(0, 30).map(item => <li key={item.id}><strong>{item.title}</strong><p>{item.priority_reason} · {item.source}</p></li>)}</ol> : <p>No open local tasks or retrieved coursework candidates.</p>}</section>
+        <section aria-label="Upcoming calendar events"><h3>CALENDAR EVENTS</h3>{snapshot.events.length ? <ul>{snapshot.events.map(event => <li key={event.id}><strong>{event.summary || '(untitled source event)'}</strong><p>{event.start.dateTime ? new Date(event.start.dateTime).toLocaleString() : event.start.date} → {event.end.dateTime ? new Date(event.end.dateTime).toLocaleString() : event.end.date}</p></li>)}</ul> : <p>No events returned. Check Calendar source status above.</p>}</section>
+        <section aria-label="Suggested daily schedule"><h3>SUGGESTED SCHEDULE · {snapshot.schedule.provisional ? 'PROVISIONAL' : 'SOURCE-CHECKED'}</h3>{snapshot.schedule.assumptions.map(note => <p key={note}>{note}</p>)}{snapshot.schedule.blocks.length ? <ol>{snapshot.schedule.blocks.map(block => <li key={block.id}><strong>{new Date(block.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}–{new Date(block.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {block.title}</strong><p>{block.duration_basis}{block.completion_unknown ? ' · Completion unknown' : ''}</p></li>)}</ol> : <p>No work blocks fit the remaining work window or no responsibilities were returned.</p>}<p>{snapshot.schedule.unscheduled.length} candidates did not fit.</p></section></div>
+      <section aria-label="Assignments grouped by class"><h3>ASSIGNMENTS BY CLASS</h3>{snapshot.classes.length ? snapshot.classes.map(group => <article className="google-course" key={group.id}><h4>{group.name} · {group.status}</h4><p>{group.detail}</p>{group.assignments.map(item => <div className="productivity-assignment" key={item.id}><strong>{item.title}</strong><p>Due: {item.due_at || 'not provided'} · Classroom completion unknown</p><button type="button" disabled={p.busy} onClick={() => { if (window.confirm(`Save “${item.title}” and its source due date as a local tracking task? This does not submit or complete Classroom work.`)) void p.act(async () => { await p.api('/tasks/from-assignment', 'POST', { snapshot_id: snapshot.id, assignment_id: item.id, approved: true }); await p.refresh(); }); }}>Track assignment locally</button></div>)}{!group.assignments.length && <p>No assignments returned for this source/class status.</p>}</article>) : <p>No class records returned. Check Classroom source status.</p>}</section>
+      <section aria-label="Project progress"><h3>PROJECT PROGRESS</h3>{snapshot.projects.map(item => <article className="google-course" key={item.id}><strong>{item.name}</strong><p>{item.total ? `${item.completed}/${item.total} tracked tasks complete (${item.progress_percent}%). Counts are not an estimate of total project effort.` : 'Progress unknown: no linked local tasks.'}</p></article>)}{!snapshot.projects.length && <p>No tracked local projects.</p>}
+        {snapshot.saved_projects.map(item => <div key={item.id}><p>Approved memory reference: {item.content}</p><button type="button" disabled={p.busy} onClick={() => { if (window.confirm('Copy this approved project reference into local project tracking? Its first 200 characters become the project name.')) void p.act(async () => { await p.api(`/projects/from-memory/${item.id}`, 'POST', { approved: true }); await p.refresh(); }); }}>Track approved project</button></div>)}</section>
+    </>}
+    <fieldset disabled={!p.settings.enabled || p.busy}><legend>Save a local task</legend>
+      <label>Task title<input aria-label="Productivity task title" maxLength={300} value={p.taskDraft} onChange={event => p.setTaskDraft(event.target.value)} /></label>
+      <label>Due date (optional, date only)<input aria-label="Productivity task due date" type="date" value={due} onChange={event => setDue(event.target.value)} /></label>
+      <label>Priority<select aria-label="Productivity task priority" value={priority} onChange={event => setPriority(event.target.value)}><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></label>
+      <label>Estimated minutes<input aria-label="Task estimated minutes" type="number" min={5} max={480} value={minutes} onChange={event => setMinutes(Number(event.target.value))} /></label>
+      <label>Project<select aria-label="Task project" value={project} onChange={event => setProject(event.target.value)}><option value="">No project</option>{snapshot?.projects.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+      <label><input type="checkbox" checked={taskApproved} onChange={event => setTaskApproved(event.target.checked)} />I approve saving this task and its displayed details locally</label>
+      <button type="button" disabled={!taskApproved || !p.taskDraft.trim()} onClick={() => void p.act(async () => { await p.api('/tasks', 'POST', { title: p.taskDraft, due_at: due || null, priority, estimated_minutes: minutes, project_id: project ? Number(project) : null, approved: true }); p.setTaskDraft(''); setTaskApproved(false); await p.refresh(); })}>Save approved task</button>
+      <label>New project name<input aria-label="New productivity project" maxLength={200} value={projectName} onChange={event => setProjectName(event.target.value)} /></label>
+      <button type="button" disabled={!projectName.trim()} onClick={() => { if (window.confirm(`Save project “${projectName}” locally?`)) void p.act(async () => { await p.api('/projects', 'POST', { name: projectName, approved: true }); setProjectName(''); await p.refresh(); }); }}>Save local project</button>
+    </fieldset>
+    {snapshot && <section aria-label="Saved local tasks"><h3>LOCAL TASK TRACKING</h3>{snapshot.tasks.map(item => <article className="productivity-assignment" key={item.id}><strong>{item.title} · {item.completed ? 'Complete locally' : 'Open'}</strong><p>{item.due_at || 'No due date'} · {item.priority} · estimate {item.estimated_minutes} minutes{item.source_key ? ' · Completing this does not complete work in Classroom.' : ''}</p><button type="button" disabled={p.busy} onClick={() => { if (window.confirm(`${item.completed ? 'Reopen' : 'Mark complete'} this local task?`)) void p.act(async () => { await p.api(`/tasks/${item.id}/completion`, 'PUT', { completed: !item.completed, approved: true }); await p.refresh(); }); }}>{item.completed ? 'Reopen local task' : 'Complete local task'}</button></article>)}</section>}
+    {p.busy && <p role="status">Loading actual sources or saving an approved local change…</p>}{p.notice && <p className="memory-notice" role="status">{p.notice}</p>}
+    <p>Voice/text commands: “JARVIS, what do I have to do today?”, “Show me my upcoming assignments”, “Organize my schedule for tomorrow”, “Give me an overview of my projects”, “Add Read chapter three to my task list”. Voice task requests prepare a reviewable draft; they do not save it automatically.</p>
+  </details>;
+}

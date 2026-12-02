@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from backend.config import Settings
 from backend.core.brain import Brain
-from backend.main import create_app
+from backend.tests.support import create_test_app as create_app
 from backend.memory.manager import MemoryError, MemoryManager
 from backend.memory.privacy import sensitive
 from backend.tests.test_chat import TestProvider
@@ -157,7 +157,7 @@ class RealProcessRestartTest(unittest.TestCase):
                 with urllib.request.urlopen(operation, timeout=2) as response:
                     return json.load(response)
             def start():
-                process = subprocess.Popen([sys.executable, '-B', '-m', 'backend.main'], env=environment,
+                process = subprocess.Popen([sys.executable, '-B', '-m', 'backend.tests.browser_server'], env=environment,
                     cwd=Path(__file__).resolve().parents[2], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
                 for _ in range(100):

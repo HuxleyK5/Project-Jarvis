@@ -97,7 +97,7 @@ export default function ToolPanel({ onActivity }: { onActivity: (text: string, w
   }
   const active = !!operation && ['pending', 'running'].includes(operation.status);
   function argumentsForTool() {
-    if (tool === 'system_info') return {};
+    if (tool === 'system_info' || tool === 'productivity_overview') return {};
     if (tool === 'open_application') return { application };
     if (tool === 'open_website') return { website };
     return { root, path, ...(tool === 'search_files' ? { query } : {}) };

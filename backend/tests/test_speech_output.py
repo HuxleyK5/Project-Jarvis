@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.config import Settings
-from backend.main import create_app
+from backend.tests.support import create_test_app as create_app
 from backend.tests.test_api import UnavailableProvider
 from backend.voice.tts import PiperSynthesizer, SpeechService, SpeechSettings
 

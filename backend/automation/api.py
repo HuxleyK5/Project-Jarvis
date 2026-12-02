@@ -15,7 +15,7 @@ router = APIRouter(prefix='/automation', tags=['Automation'], dependencies=[Depe
 
 class Permissions(Inputs):
     enabled: bool
-    automatic_tools: list[str] = Field(default_factory=list, max_length=3)
+    automatic_tools: list[str] = Field(default_factory=list, max_length=4)
     approved: bool
 
 
